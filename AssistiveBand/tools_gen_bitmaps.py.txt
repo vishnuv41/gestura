@@ -1,0 +1,77 @@
+import csv
+from PIL import Image, ImageDraw, ImageFont
+W,H=128,48
+rows=list(csv.reader(open('up/phrase_manifest.csv',encoding='utf-8-sig')))[1:]
+fonts={'ta':'/root/fonts/NotoSansTamil.ttf','hi':'/root/fonts/NotoSansDevanagari.ttf'}
+def font(lang,sz): return ImageFont.truetype(fonts[lang],sz,layout_engine=ImageFont.Layout.RAQM)
+def wrap(text,f,maxw):
+    words=text.split(); lines=[]; cur=''
+    for w in words:
+        t=(cur+' '+w).strip()
+        if f.getlength(t)<=maxw: cur=t
+        else:
+            if cur: lines.append(cur)
+            cur=w
+    if cur: lines.append(cur)
+    return lines
+def render(text,lang):
+    for sz in range(20,8,-1):
+        f=font(lang,sz); lines=wrap(text,f,W-2)
+        if any(f.getlength(l)>W-2 for l in lines): continue
+        lh=int(sz*1.3)
+        if lh*len(lines)<=H:
+            img=Image.new('L',(W,H),0); d=ImageDraw.Draw(img)
+            y=(H-lh*len(lines))//2
+            for l in lines:
+                x=(W-int(f.getlength(l)))//2
+                d.text((max(0,x),y),l,font=f,fill=255); y+=lh
+            return img.point(lambda v:255 if v>90 else 0,'1'),sz,len(lines)
+    raise Exception('no fit: '+text)
+def pack(img):
+    px=img.load(); out=[]
+    for y in range(H):
+        for xb in range(W//8):
+            b=0
+            for k in range(8):
+                if px[xb*8+k,y]: b|=0x80>>k
+            out.append(b)
+    return out
+items={'ta':[],'hi':[]}; prev=[]; info=[]
+for r in rows:
+    for lang,col in (('ta',4),('hi',5)):
+        img,sz,n=render(r[col],lang); items[lang].append(pack(img)); prev.append((r[0],lang,img,sz,n))
+# Hindi P33 feminine alternative
+imgf,_,_=render('मैं गिर गई हूँ।','hi'); hi33f=pack(imgf)
+with open('AssistiveBand/phrase_bitmaps.h','w') as f:
+    f.write('// AUTO-GENERATED from phrase_manifest.csv (Noto Sans Tamil / Devanagari). 128x48, 1 bpp.\n#ifndef PHRASE_BITMAPS_H\n#define PHRASE_BITMAPS_H\n#include <stdint.h>\n#define BMP_W 128\n#define BMP_H 48\n')
+    for lang in ('ta','hi'):
+        for i,b in enumerate(items[lang]):
+            f.write('static const uint8_t BMP_%s_%02d[%d] = {%s};\n'%(lang.upper(),i+1,len(b),','.join(str(x) for x in b)))
+    f.write('static const uint8_t BMP_HI_33_FEMALE[%d] = {%s};\n'%(len(hi33f),','.join(str(x) for x in hi33f)))
+    for lang in ('ta','hi'):
+        pass
+    f.write('static const uint8_t *const PHRASE_BMP[2][36] = {\n')
+    for lang in ('TA','HI'):
+        f.write('  {'+','.join('BMP_%s_%02d'%(lang,i+1) for i in range(36))+'},\n')
+    f.write('};\n#endif\n')
+# phrases.h
+def esc(s): return s.replace('\\','\\\\').replace('"','\\"')
+with open('AssistiveBand/phrases.h','w') as f:
+    f.write('// phrases.h - generated from phrase_manifest.csv (English column).\n// Phrase n <-> SD /0L/0nn.mp3 (L: 1 English, 2 Tamil, 3 Hindi)\n#ifndef PHRASES_H\n#define PHRASES_H\n\n')
+    f.write('static const char *const CAT_NAMES[6] = {"NEEDS", "FEELINGS", "PEOPLE", "MEDICAL", "SOCIAL", "EMERGENCY"};\n\n')
+    f.write('static const char *const PHRASES_EN[36] = {\n')
+    for i,r in enumerate(rows):
+        f.write('  "%s"%s  // P%02d\n'%(esc(r[3]),',' if i<35 else '',i+1))
+    f.write('};\n\n#endif\n')
+# preview sheet
+sheet=Image.new('L',(W*4+30,(H+4)*18),0); 
+for idx,(pid,lang,img,sz,n) in enumerate(prev):
+    col=0 if lang=='ta' else 0
+for k,(pid,lang,img,sz,n) in enumerate(prev):
+    c=(k%2)*2 + 0; 
+for k in range(36):
+    for j,lang in enumerate(('ta','hi')):
+        _,_,img,sz,n=prev[k*2+j]
+        sheet.paste(img.convert('L'),((k%2)*2*(W+10)+j*(W+4),(k//2)*(H+4)))
+sheet.save('preview.png')
+print('sizes ta/hi:',sorted(set((l,s,n) for _,l,_,s,n in prev)))
